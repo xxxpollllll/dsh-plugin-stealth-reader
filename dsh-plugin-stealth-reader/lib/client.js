@@ -2407,7 +2407,9 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
          * Put the state back to its first shape.
          *
          * A plugin that is loaded again starts from the beginning, so the
-         * shared state does too.
+         * shared state does too. `apply` asks the host for the stored
+         * preferences right after this, so a reloaded page restores them
+         * without waiting for a surface that is already mounted to ask again.
          *
          * @returns {void}
          */
@@ -2438,6 +2440,29 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
      */
     function useReaderState() {
       return React.useSyncExternalStore(readerStore.subscribe, readerStore.get, readerStore.get)
+    }
+
+    /**
+     * Adopt the host's snapshot into the shared store.
+     *
+     * Every answer to `state` carries the stored settings, so every surface
+     * that reads one publishes them: a page that mounted after a reload used
+     * to leave the store at its default skin until the overlay's own single
+     * answer arrived, and the library showed disguise labels under the plain
+     * skin in between.
+     *
+     * @param {object} data - the host's state answer
+     * @returns {void}
+     */
+    function adoptState(data) {
+      if (data === null || typeof data !== 'object') return
+      const patch = {}
+      if (data.settings && typeof data.settings === 'object') {
+        patch.settings = { ...readerStore.get().settings, ...data.settings }
+      }
+      if (Array.isArray(data.books)) patch.books = data.books
+      if (Array.isArray(data.sites)) patch.sites = data.sites
+      if (Object.keys(patch).length > 0) readerStore.set(patch)
     }
 
     /**
@@ -3024,10 +3049,9 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
       const refresh = React.useCallback(async () => {
         try {
           const data = await call('state')
+          adoptState(data)
           setSettings(state => ({ ...state, ...(data.settings || {}) }))
           setLibrary(data.books || [])
-          // The library is shared, so every surface sees the same books.
-          readerStore.set({ books: data.books || [] })
           if (data.current && data.current.bookId) {
             const next = await call('chapter', { bookId: data.current.bookId, index: data.current.index })
             setChapter(next.chapter)
@@ -4508,9 +4532,9 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
        */
       const loadLibrary = React.useCallback(async () => {
         const data = await call('state')
-        // The books and the sites are the two lists this page draws, so both
-        // are published: the page may be the only surface that was opened.
-        readerStore.set({ books: data.books || [], sites: data.sites || [] })
+        // The books and the sites are the two lists this page draws, and the
+        // settings decide the labels they are drawn with.
+        adoptState(data)
       }, [])
 
       // The shelf asks for a cover only when a book claims one, and only once
@@ -5741,7 +5765,7 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
         let alive = true
         void call('state').then((data) => {
           if (!alive) return
-          readerStore.set({ books: (data && data.books) || [] })
+          adoptState(data)
         }).catch(() => {})
         return () => { alive = false }
       }, [])
@@ -5995,9 +6019,7 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
           try {
             const data = await call('state')
             if (!alive) return
-            if (data.settings && typeof data.settings === 'object') {
-              readerStore.set({ settings: { ...readerStore.get().settings, ...data.settings } })
-            }
+            adoptState(data)
             // The panel mounted and answered, so the faults of an earlier
             // build are stale. A build that works leaves no fault behind.
             void call('clearFaults').catch(() => {})
@@ -6555,6 +6577,7 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
       const load = React.useCallback(async () => {
         try {
           const data = await call('state')
+          adoptState(data)
           const current = data.current
           if (!current || !current.bookId) {
             setDocumentNumber(0)
@@ -7375,6 +7398,10 @@ mark.sr-hit{background:var(--sr-warn);color:transparent;border-radius:2px;
         // shared state does too.
         releaseSidebarTabs()
         readerStore.reset()
+        // A reload leaves the store at its defaults; ask the host for the
+        // stored preferences right away rather than waiting for a surface
+        // that is already mounted to ask again (its effect will not).
+        void call('state').then(adoptState).catch(() => {})
         ctx.effect(() => releaseSidebarTabs, 'stealth-reader:sidebar-lifetimes')
         // A fault inside this panel must not leave the panel unexplained, and
         // only this panel's faults count: a page-wide listener would report

@@ -3830,7 +3830,7 @@ probe('the settings page loads its own lists, so a tab is never empty', () => {
   if (!/React\.useEffect\(\(\) => \{\s*\n\s*void loadLibrary\(\)/.test(body)) {
     throw new Error('the settings page never loads the library itself')
   }
-  if (!body.includes("readerStore.set({ books: data.books || [], sites: data.sites || [] })")) {
+  if (!body.includes("adoptState(data)")) {
     throw new Error('the settings page does not publish both lists it draws')
   }
 })
