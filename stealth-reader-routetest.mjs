@@ -74,9 +74,12 @@ async function mountRoute(options = {}) {
       }
       if (name === 'tools') return undefined
       if (name === 'connection') {
-        return {
-          requestRejection: () => options.rejection,
-        }
+        // DSH 0.2 exposed requestRejection; 0.3 authenticates the route before
+        // the handler runs and the service has no such method. A stub without
+        // it is the newer shape.
+        return options.noRejection === true
+          ? {}
+          : { requestRejection: () => options.rejection }
       }
       return undefined
     },
@@ -136,6 +139,15 @@ await check('a forbidden request is refused', async () => {
   const response = fakeResponse()
   await route.handler(fakeRequest('POST', { action: 'state' }), response)
   assert.equal(response.statusCode, 403)
+})
+
+await check('a connection without requestRejection still answers (DSH 0.3)', async () => {
+  const route = await mountRoute({ noRejection: true })
+  const response = fakeResponse()
+  await route.handler(fakeRequest('POST', { action: 'state' }), response)
+  assert.equal(response.statusCode, 200)
+  const parsed = JSON.parse(response.body)
+  assert.equal(parsed.ok, true)
 })
 
 await check('a non-POST request is answered with 405 and an allow header', async () => {

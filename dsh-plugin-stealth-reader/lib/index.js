@@ -2016,7 +2016,10 @@ export function apply(ctx) {
       path: ROUTE_PATH,
       handler: async (request, response) => {
         const connection = ctx.get('connection')
-        if (connection !== undefined) {
+        if (connection !== undefined && typeof connection.requestRejection === 'function') {
+          // DSH through 0.2 exposed requestRejection; from 0.3 the web server
+          // authenticates a route before its handler runs and the method is
+          // gone. Calling it blindly fails every request with a 400.
           const rejection = connection.requestRejection({ headers: request.headers })
           if (rejection !== undefined) {
             response.statusCode = rejection
